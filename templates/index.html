@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Forum SPA - Datadog APM Instrumented</title>
+    
+    <!-- Bootstrap CSS -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <!-- Font Awesome -->
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    
+    <style>
+        body {
+            background-color: #f8f9fa;
+        }
+        
+        .forum-header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 2rem 0;
+            margin-bottom: 2rem;
+        }
+        
+        .post-card {
+            transition: transform 0.2s;
+            margin-bottom: 1rem;
+        }
+        
+        .post-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+        }
+        
+        .comment-section {
+            background-color: #f8f9fa;
+            padding: 1rem;
+            border-radius: 0.5rem;
+            margin-top: 1rem;
+        }
+        
+        .comment-item {
+            background-color: white;
+            padding: 0.75rem;
+            border-radius: 0.25rem;
+            margin-bottom: 0.5rem;
+            border-left: 3px solid #667eea;
+        }
+        
+        .error-alert {
+            animation: shake 0.5s;
+        }
+        
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-10px); }
+            75% { transform: translateX(10px); }
+        }
+        
+        .forbidden-chars {
+            background-color: #fff3cd;
+            border: 1px solid #ffc107;
+            padding: 0.5rem;
+            border-radius: 0.25rem;
+            margin-top: 0.5rem;
+        }
+        
+        .datadog-badge {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            background: #632ca6;
+            color: white;
+            padding: 10px 15px;
+            border-radius: 5px;
+            font-size: 0.9rem;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+        }
+        
+        .loading {
+            display: none;
+        }
+        
+        .loading.active {
+            display: inline-block;
+        }
+    </style>
+</head>
+<body>
+    <!-- Header -->
+    <div class="forum-header">
+        <div class="container">
+            <h1><i class="fas fa-comments"></i> Forum SPA</h1>
+            <p class="mb-0">Single Page Application with Datadog APM & Special Character Validation</p>
+        </div>
+    </div>
+
+    <!-- Main Container -->
+    <div class="container">
+        <!-- Alert Container -->
+        <div id="alertContainer"></div>
+        
+        <!-- Create Post Section -->
+        <div class="card mb-4">
+            <div class="card-header bg-primary text-white">
+                <h5 class="mb-0"><i class="fas fa-plus-circle"></i> Create New Post</h5>
+            </div>
+            <div class="card-body">
+                <form id="createPostForm">
+                    <div class="mb-3">
+                        <label for="postTitle" class="form-label">Title</label>
+                        <input type="text" class="form-control" id="postTitle" required>
+                        <div class="form-text">No special characters allowed: @ # $ % ^ & * ( ) [ ] { } < > | \ / ~ `</div>
+                    </div>
+                    <div class="mb-3">
+                        <label for="postAuthor" class="form-label">Author</label>
+                        <input type="text" class="form-control" id="postAuthor" required>
+                    </div>
+                    <div class="mb-3">
+                        <label for="postContent" class="form-label">Content</label>
+                        <textarea class="form-control" id="postContent" rows="4" required></textarea>
+                    </div>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-paper-plane"></i> Post
+                        <span class="spinner-border spinner-border-sm loading" role="status"></span>
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        <!-- Posts List -->
+        <div id="postsContainer">
+            <div class="text-center py-5">
+                <div class="spinner-border text-primary" role="status">
+                    <span class="visually-hidden">Loading...</span>
+                </div>
+                <p class="mt-2">Loading posts...</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Datadog Badge -->
+    <div class="datadog-badge">
+        <i class="fas fa-chart-line"></i> Monitored by Datadog APM
+    </div>
+
+    <!-- Bootstrap JS -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    
+    <!-- Custom JavaScript -->
+    <script>
+        const API_BASE = '/api';
+        
+        // Show alert message
+        function showAlert(message, type = 'danger', details = null) {
+            const alertContainer = document.getElementById('alertContainer');
+            const alertId = 'alert-' + Date.now();
+            
+            let detailsHtml = '';
+            if (details) {
+                detailsHtml = `
+                    <div class="forbidden-chars mt-2">
+                        <strong>Details:</strong><br>
+                        ${details}
+                    </div>
+                `;
+            }
+            
+            const alertHtml = `
+                <div id="${alertId}" class="alert alert-${type} alert-dismissible fade show error-alert" role="alert">
+                    <i class="fas fa-exclamation-triangle"></i> ${message}
+                    ${detailsHtml}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                </div>
+            `;
+            
+            alertContainer.innerHTML = alertHtml;
+            
+            // Auto-dismiss after 5 seconds
+            setTimeout(() => {
+                const alert = document.getElementById(alertId);
+                if (alert) {
+                    alert.remove();
+                }
+            }, 5000);
+            
+            // Scroll to top
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+        
+        // Load all posts
+        async function loadPosts() {
+            try {
+                const response = await fetch(`${API_BASE}/posts`);
+                const data = await response.json();
+                
+                if (data.success) {
+                    displayPosts(data.posts);
+                } else {
+                    showAlert('Failed to load posts');
+                }
+            } catch (error) {
+                console.error('Error loading posts:', error);
+                showAlert('Error loading posts: ' + error.message);
+            }
+        }
+        
+        // Display posts
+        function displayPosts(posts) {
+            const container = document.getElementById('postsContainer');
+            
+            if (posts.length === 0) {
+                container.innerHTML = `
+                    <div class="text-center py-5">
+                        <i class="fas fa-inbox fa-3x text-muted mb-3"></i>
+                        <h4>No posts yet</h4>
+                        <p class="text-muted">Be the first to create a post!</p>
+                    </div>
+                `;
+                return;
+            }
+            
+            container.innerHTML = posts.map(post => `
+                <div class="card post-card">
+                    <div class="card-body">
+                        <h5 class="card-title">${escapeHtml(post.title)}</h5>
+                        <h6 class="card-subtitle mb-2 text-muted">
+                            <i class="fas fa-user"></i> ${escapeHtml(post.author)} 
+                            <span class="ms-2"><i class="fas fa-clock"></i> ${formatDate(post.created_at)}</span>
+                            <span class="ms-2"><i class="fas fa-comment"></i> ${post.comment_count} comments</span>
+                        </h6>
+                        <p class="card-text">${escapeHtml(post.content)}</p>
+                        <button class="btn btn-sm btn-outline-primary" onclick="viewPost(${post.id})">
+                            <i class="fas fa-eye"></i> View Details
+                        </button>
+                        <button class="btn btn-sm btn-outline-danger" onclick="deletePost(${post.id})">
+                            <i class="fas fa-trash"></i> Delete
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+        }
+        
+        // View post details
+        async function viewPost(postId) {
+            try {
+                const response = await fetch(`${API_BASE}/posts/${postId}`);
+                const data = await response.json();
+                
+                if (data.success) {
+                    showPostModal(data.post);
+                } else {
+                    showAlert('Failed to load post details');
+                }
+            } catch (error) {
+                console.error('Error loading post:', error);
+                showAlert('Error loading post: ' + error.message);
+            }
+        }
+        
+        // Show post modal
+        function showPostModal(post) {
+            const commentsHtml = post.comments.map(comment => `
+                <div class="comment-item">
+                    <strong>${escapeHtml(comment.author)}</strong>
+                    <small class="text-muted ms-2">${formatDate(comment.created_at)}</small>
+                    <p class="mb-0 mt-1">${escapeHtml(comment.content)}</p>
+                </div>
+            `).join('') || '<p class="text-muted">No comments yet.</p>';
+            
+            const modalHtml = `
+                <div class="modal fade" id="postModal" tabindex="-1">
+                    <div class="modal-dialog modal-lg">
+                        <div class="modal-content">
+                            <div class="modal-header">
+                                <h5 class="modal-title">${escapeHtml(post.title)}</h5>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                            </div>
+                            <div class="modal-body">
+                                <h6 class="text-muted">
+                                    <i class="fas fa-user"></i> ${escapeHtml(post.author)} 
+                                    <span class="ms-2"><i class="fas fa-clock"></i> ${formatDate(post.created_at)}</span>
+                                </h6>
+                                <p class="mt-3">${escapeHtml(post.content)}</p>
+                                
+                                <hr>
+                                
+                                <h6>Comments</h6>
+                                <div class="comment-section">
+                                    ${commentsHtml}
+                                </div>
+                                
+                                <hr>
+                                
+                                <h6>Add Comment</h6>
+                                <form id="addCommentForm" onsubmit="addComment(event, ${post.id})">
+                                    <div class="mb-3">
+                                        <input type="text" class="form-control" id="commentAuthor" placeholder="Your name" required>
+                                    </div>
+                                    <div class="mb-3">
+                                        <textarea class="form-control" id="commentContent" rows="3" placeholder="Your comment" required></textarea>
+                                        <div class="form-text">No special characters allowed</div>
+                                    </div>
+                                    <button type="submit" class="btn btn-primary">
+                                        <i class="fas fa-comment"></i> Add Comment
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+            
+            // Remove existing modal if any
+            const existingModal = document.getElementById('postModal');
+            if (existingModal) {
+                existingModal.remove();
+            }
+            
+            // Add new modal
+            document.body.insertAdjacentHTML('beforeend', modalHtml);
+            
+            // Show modal
+            const modal = new bootstrap.Modal(document.getElementById('postModal'));
+            modal.show();
+        }
+        
+        // Create post
+        document.getElementById('createPostForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const submitBtn = e.target.querySelector('button[type="submit"]');
+            const loading = submitBtn.querySelector('.loading');
+            
+            submitBtn.disabled = true;
+            loading.classList.add('active');
+            
+            const postData = {
+                title: document.getElementById('postTitle').value,
+                author: document.getElementById('postAuthor').value,
+                content: document.getElementById('postContent').value
+            };
+            
+            try {
+                const response = await fetch(`${API_BASE}/posts`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(postData)
+                });
+                
+                const data = await response.json();
+                
+                if (response.ok && data.success) {
+                    showAlert('Post created successfully!', 'success');
+                    e.target.reset();
+                    loadPosts();
+                } else {
+                    // Validation error - special characters detected
+                    let details = data.message;
+                    if (data.field && data.character) {
+                        details += `<br>Field: <strong>${data.field}</strong><br>Forbidden character found: <strong>${data.character}</strong>`;
+                    }
+                    showAlert('Validation Error!', 'danger', details);
+                }
+            } catch (error) {
+                console.error('Error creating post:', error);
+                showAlert('Error creating post: ' + error.message);
+            } finally {
+                submitBtn.disabled = false;
+                loading.classList.remove('active');
+            }
+        });
+        
+        // Add comment
+        async function addComment(event, postId) {
+            event.preventDefault();
+            
+            const form = event.target;
+            const commentData = {
+                author: document.getElementById('commentAuthor').value,
+                content: document.getElementById('commentContent').value
+            };
+            
+            try {
+                const response = await fetch(`${API_BASE}/posts/${postId}/comments`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(commentData)
+                });
+                
+                const data = await response.json();
+                
+                if (response.ok && data.success) {
+                    showAlert('Comment added successfully!', 'success');
+                    bootstrap.Modal.getInstance(document.getElementById('postModal')).hide();
+                    loadPosts();
+                } else {
+                    // Validation error
+                    let details = data.message;
+                    if (data.field && data.character) {
+                        details += `<br>Field: <strong>${data.field}</strong><br>Forbidden character: <strong>${data.character}</strong>`;
+                    }
+                    showAlert('Validation Error!', 'danger', details);
+                }
+            } catch (error) {
+                console.error('Error adding comment:', error);
+                showAlert('Error adding comment: ' + error.message);
+            }
+        }
+        
+        // Delete post
+        async function deletePost(postId) {
+            if (!confirm('Are you sure you want to delete this post?')) {
+                return;
+            }
+            
+            try {
+                const response = await fetch(`${API_BASE}/posts/${postId}`, {
+                    method: 'DELETE'
+                });
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    showAlert('Post deleted successfully!', 'info');
+                    loadPosts();
+                } else {
+                    showAlert('Failed to delete post');
+                }
+            } catch (error) {
+                console.error('Error deleting post:', error);
+                showAlert('Error deleting post: ' + error.message);
+            }
+        }
+        
+        // Utility functions
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+        
+        function formatDate(dateString) {
+            const date = new Date(dateString);
+            return date.toLocaleString();
+        }
+        
+        // Load posts on page load
+        document.addEventListener('DOMContentLoaded', () => {
+            loadPosts();
+        });
+    </script>
+</body>
+</html>
